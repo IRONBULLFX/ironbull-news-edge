@@ -1,6 +1,7 @@
 // Offline test: simulated FRED + calendar + gold data, full pipeline before and after a release.
 import assert from 'node:assert';
 import { run } from '../lib/pipeline.mjs';
+import { runBacktest } from '../lib/backtest.mjs';
 
 let seed = 7;
 const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
@@ -63,11 +64,24 @@ const feed = [
 ];
 
 const json = (body, ok = true) => ({ ok, status: ok ? 200 : 400, json: async () => body });
-const fetchImpl = async (url) => {
+const fetchImpl = async (url, opts) => {
   if (url.includes('faireconomy')) return json(feed);
   if (url.includes('stlouisfed')) {
     const id = new URL(url).searchParams.get('series_id');
     return SERIES[id] ? json({ observations: SERIES[id]() }) : json({ error_message: 'bad series' }, false);
+  }
+  if (url.includes('apify.com')) {
+    const inp = JSON.parse(opts.body);
+    assert.deepEqual(inp.currencies, ['USD']); assert.deepEqual(inp.impacts, ['high']);
+    const out = [];
+    if (inp.startDate < '2026-06-01') { // backtest range: one CPI release per month, consensus = truth + noise
+      for (let m = 0; m < 11; m++) {
+        const i = LAST - 10 + m - START, a = 100 * (cpi[i].value / cpi[i - 1].value - 1);
+        out.push({ title: 'CPI m/m', timestamp: Date.UTC(2026, m, 12, 13, 30) / 1000, actual: a.toFixed(1) + '%', forecast: (a + gauss() * 0.1).toFixed(1) + '%' });
+      }
+      out.push({ title: 'FOMC Statement', timestamp: Date.UTC(2026, 5, 17, 18) / 1000, actual: null, forecast: null });
+    } else out.push({ title: 'CPI m/m', timestamp: '2026-12-10T13:30:00Z', actual: '0.3%', forecast: '0.2%' }, { title: 'Core CPI m/m', date: '2026-12-10', actual: '', forecast: '0.3%' });
+    return json(out);
   }
   if (url.includes('cftc.gov')) {
     if (url.includes('045601')) return json([], false);
@@ -89,7 +103,7 @@ const fetchImpl = async (url) => {
 
 const mem = new Map();
 const store = { get: async (k2) => (mem.has(k2) ? JSON.parse(mem.get(k2)) : null), set: async (k2, v) => { mem.set(k2, JSON.stringify(v)); } };
-const env = { FRED_KEY: 'x', TWELVE_DATA_KEY: 'y' };
+const env = { FRED_KEY: 'x', TWELVE_DATA_KEY: 'y', APIFY_TOKEN: 'z' };
 
 // --- Run 1: Tuesday before the releases
 const s1 = await run({ fetchImpl, store, env, now: new Date('2026-12-08T12:00:00Z') });
@@ -135,7 +149,15 @@ assert.ok(!by(s2, 'Non-Farm Employment Change').result, 'NFP not scored before i
 assert.ok(s2.history.length >= 2);
 const f2 = by(s2, 'Federal Funds Rate');
 assert.ok(f2.result && f2.result.outcome === 'CUT' && f2.result.hit === true, 'Fed decision scored');
+assert.equal(e2.result.source, 'ForexFactory', 'CPI scored from the Apify actual');
+assert.equal(by(s2, 'Core CPI m/m').result.source, 'FRED', 'blank Apify actual falls back to FRED');
 console.log('RUN 2 ok');
+released = false;
+const bt = await runBacktest({ fetchImpl, store, env, now: new Date('2026-12-10T16:00:00Z') });
+assert.ok(bt.ok && bt.releases === 11 && bt.fetched === 12, JSON.stringify(bt).slice(0, 300));
+assert.equal(bt.rows[0].period, 'Oct 2026'); assert.ok(bt.rawDirection.n >= 5);
+assert.strictEqual((await runBacktest({ fetchImpl, store, env, now: new Date('2026-12-11T16:00:00Z') })).at, bt.at, 'no second paid run within a week');
+console.log('BACKTEST ok', JSON.stringify({ overall: bt.overall, raw: bt.rawDirection, inline: bt.inline }));
 console.log('  CPI truth', truth.cp.toFixed(3), '| result', JSON.stringify(e2.result));
 console.log('  stats', JSON.stringify(s2.stats));
 console.log('ALL TESTS PASSED');

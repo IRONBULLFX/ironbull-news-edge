@@ -141,6 +141,23 @@
     return h + '</div>';
   }
 
+  function backtestPanel(s) {
+    var b = s.backtest, h = '<h2>Backtest · past releases with real consensus</h2>';
+    if (!s.health.apifyKey) return h + '<div class="note">Add APIFY_TOKEN in Netlify to enable the backtest.</div>';
+    if (!b || !b.ok) {
+      return h + (b && b.reason ? '<div class="banner">' + esc(b.reason) + '</div>' : '') +
+        '<div class="note">Replays the models over the last 12 months of USD high-impact releases, using ForexFactory\'s real forecast and actual numbers. Uses roughly 400 to 500 Apify results (about $4 to $5 of credit at the listed $10 per 1,000). Runs once; takes 1 to 3 minutes.</div>' +
+        '<p><button id="bt">Run 12-month backtest</button></p>';
+    }
+    var o = b.overall, r = b.rawDirection;
+    h += '<div class="tiles"><div class="tile"><b>' + pct(o.hits, o.n) + '</b><small>Calls correct · ' + o.hits + ' of ' + o.n + ' (NO EDGE and inline prints excluded)</small></div>';
+    ['High', 'Medium', 'Low'].forEach(function (c) { var t = b.byConfidence[c] || { n: 0, hits: 0 }; h += '<div class="tile"><b>' + pct(t.hits, t.n) + '</b><small>' + c + ' confidence · ' + t.hits + ' of ' + t.n + '</small></div>'; });
+    h += '<div class="tile"><b>' + pct(r.hits, r.n) + '</b><small>Raw direction, every release · ' + r.hits + ' of ' + r.n + '</small></div></div>';
+    h += '<div class="scroll" style="margin-top:12px"><table><tr><th>Event</th><th>Calls correct</th><th>Hit rate</th></tr>';
+    Object.keys(b.byEvent).sort().forEach(function (k) { var t = b.byEvent[k]; h += '<tr><td>' + esc(k) + '</td><td>' + t.hits + ' of ' + t.n + '</td><td>' + pct(t.hits, t.n) + '</td></tr>'; });
+    return h + '</table></div><div class="note">' + b.releases + ' releases replayed, ' + b.inline + ' printed in line with consensus. Run ' + when(b.at, { day: 'numeric', month: 'short', year: 'numeric' }) +
+      '. <b>Read this as an upper bound:</b> the replay uses today\'s revised FRED data, which the model would not have had in real time. The live track record is the honest test.</div>';
+  }
   function bp(v) { return v == null ? '–' : '<span class="' + (v > 0.5 ? 'up' : v < -0.5 ? 'down' : 'flat') + '">' + (v >= 0 ? '+' : '') + v.toFixed(0) + 'bp</span>'; }
   function fedPanel(f) {
     var h = '<h2>Fed and rates</h2>';
@@ -205,6 +222,7 @@
       h += card(e);
     });
 
+    h += backtestPanel(s);
     h += '<h2>Call history</h2>';
     if (!s.history.length) h += '<div class="note">No released calls yet. The first ones appear here after this week\'s releases.</div>';
     else {
@@ -220,6 +238,12 @@
       h += '</table></div>';
     }
     app.innerHTML = h;
+    var bt = document.getElementById('bt');
+    if (bt) bt.onclick = function () {
+      bt.disabled = true; bt.textContent = 'Running… this page updates in about 2 minutes';
+      api('/.netlify/functions/backtest-background', { method: 'POST' }).catch(function () {});
+      setTimeout(load, 120000); setTimeout(load, 240000);
+    };
   }
 
   function askCode() {
