@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Ironbull News Edge</title>
+<style>
+  :root { --bg:#0b0d10; --panel:#14181d; --line:#232a32; --text:#e8ecf1; --mute:#8b96a3; --gold:#d4a84b; --up:#3fbf7f; --down:#e5604d; --flat:#6b7682; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+  .wrap { max-width:1080px; margin:0 auto; padding:24px 16px 64px; }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; justify-content:space-between; border-bottom:1px solid var(--line); padding-bottom:16px; }
+  h1 { margin:0; font-size:22px; letter-spacing:.04em; text-transform:uppercase; }
+  h1 span { color:var(--gold); }
+  h2 { font-size:13px; letter-spacing:.12em; text-transform:uppercase; color:var(--mute); margin:32px 0 12px; }
+  .sub { color:var(--mute); font-size:13px; }
+  button { background:transparent; color:var(--gold); border:1px solid var(--gold); border-radius:6px; padding:8px 14px; font:inherit; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  .banner { background:#2a1f12; border:1px solid #5a4220; color:#f0d9a8; border-radius:8px; padding:12px 14px; margin-top:16px; font-size:14px; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; }
+  .tile { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .tile b { display:block; font-size:26px; font-variant-numeric:tabular-nums; }
+  .tile small { color:var(--mute); }
+  .day { color:var(--gold); font-weight:600; margin:22px 0 8px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:10px; }
+  .top { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; align-items:baseline; }
+  .name { font-size:17px; font-weight:600; }
+  .pill { display:inline-block; border-radius:999px; padding:3px 11px; font-size:12px; font-weight:700; letter-spacing:.06em; }
+  .BEAT { background:rgba(63,191,127,.15); color:var(--up); }
+  .MISS { background:rgba(229,96,77,.15); color:var(--down); }
+  .NOEDGE, .info { background:rgba(107,118,130,.2); color:#b3bcc7; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:10px; margin-top:12px; }
+  .kv small { display:block; color:var(--mute); font-size:11px; letter-spacing:.08em; text-transform:uppercase; }
+  .kv b { font-variant-numeric:tabular-nums; }
+  .bar { position:relative; height:8px; background:#232a32; border-radius:4px; margin:14px 0 4px; }
+  .bar i { position:absolute; top:0; bottom:0; left:0; border-radius:4px; background:var(--gold); }
+  .bar u { position:absolute; top:-3px; bottom:-3px; left:50%; width:1px; background:var(--mute); }
+  .note { color:var(--mute); font-size:13px; margin-top:10px; }
+  .up { color:var(--up); } .down { color:var(--down); } .flat { color:var(--flat); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--mute); font-weight:500; font-size:11px; letter-spacing:.08em; text-transform:uppercase; }
+  .scroll { overflow-x:auto; background:var(--panel); border:1px solid var(--line); border-radius:10px; }
+  input { background:#0b0d10; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:8px 10px; font:inherit; }
+  footer { margin-top:40px; color:var(--mute); font-size:12px; border-top:1px solid var(--line); padding-top:16px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Ironbull <span>News Edge</span></h1>
+      <div class="sub" id="stamp">Loading…</div>
+    </div>
+    <button id="refresh">Refresh data</button>
+  </header>
+  <div id="app"></div>
+  <footer>
+    Probabilities are model estimates, not guarantees. Consensus forecasts already price in most public information, so every edge is shrunk toward 50% and capped at 80%. The track record on this page is computed only from calls logged before each release and scored against the first official print. Private tool, not financial advice.
+  </footer>
+</div>
+<script>
+(function () {
+  var app = document.getElementById('app'), stamp = document.getElementById('stamp'), btn = document.getElementById('refresh');
+  var TZ = 'Africa/Johannesburg';
+  var code = '';
+  try { code = localStorage.getItem('ne_code') || ''; } catch (e) {}
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function num(v, d, unit) { return v == null ? '–' : Number(v).toFixed(d) + (unit || ''); }
+  function pct(h, n) { return n ? Math.round(100 * h / n) + '%' : '–'; }
+  function when(ms, opts) { return new Date(ms).toLocaleString('en-ZA', Object.assign({ timeZone: TZ }, opts)); }
+  function lean(v, label) {
+    if (v == null) return '–';
+    if (v === 0) return '<span class="flat">' + label + ' flat</span>';
+    return v > 0 ? '<span class="up">' + label + ' ▲</span>' : '<span class="down">' + label + ' ▼</span>';
+  }
+  function kv(k, v) { return '<div class="kv"><small>' + k + '</small><b>' + v + '</b></div>'; }
+  function api(path, opts) {
+    opts = opts || {};
+    opts.headers = { 'x-access-code': code };
+    return fetch(path, opts);
+  }
+
+  function card(e) {
+    var h = '<div class="card"><div class="top"><div><span class="name">' + esc(e.label || e.title) + '</span> <span class="sub">' +
+      when(e.ms, { hour: '2-digit', minute: '2-digit' }) + ' SAST' + (e.period ? ' · reports ' + esc(e.period) : '') + '</span></div>';
+    if (e.status !== 'model') {
+      var tag = e.status === 'non-numeric' ? 'EVENT RISK' : e.status === 'missed' ? 'NOT LOGGED' : 'NO MODEL';
+      return h + '<span class="pill info">' + tag + '</span></div><div class="note">' + esc(e.reason) +
+        (e.consensusRaw ? ' Consensus ' + esc(e.consensusRaw) + ', previous ' + esc(e.previousRaw) + '.' : '') + '</div></div>';
+    }
+    var xd = e.decimals > 0 ? e.decimals + 1 : 0;
+    var cls = e.call === 'NO EDGE' ? 'NOEDGE' : e.call;
+    h += e.call ? '<span class="pill ' + cls + '">' + (e.call === 'NO EDGE' ? 'NO EDGE' : 'CALL: ' + e.call) + '</span>' : '<span class="pill info">AWAITING CONSENSUS</span>';
+    h += '</div>';
+    if (e.pBeat != null) {
+      h += '<div class="bar"><i style="width:' + Math.round(e.pBeat * 100) + '%"></i><u></u></div><div class="sub">' +
+        Math.round(e.pBeat * 100) + '% chance the number comes in ABOVE consensus · confidence: ' + esc(e.confidence) + '</div>';
+    }
+    h += '<div class="grid">' +
+      kv('Consensus', e.consensus == null ? '–' : num(e.consensus, e.decimals, e.unit)) +
+      kv('Model nowcast', num(e.nowcast, xd, e.unit)) +
+      kv('Typical model error', '±' + num(e.sigma, xd, e.unit)) +
+      kv('Previous', esc(e.previousRaw || '–')) +
+      kv('If the call is right', e.call && e.call !== 'NO EDGE' ? lean(e.usdLean, 'USD') + ' &nbsp; ' + lean(e.goldLean, 'Gold') : '–') +
+      '</div>';
+    if (e.result) {
+      var r = e.result;
+      h += '<div class="note"><b>Result:</b> actual ' + num(r.actual, e.decimals, e.unit) + ' → ' + r.outcome +
+        (r.hit === true ? ' · <span class="up">call correct</span>' : r.hit === false ? ' · <span class="down">call wrong</span>' : ' · not scored') +
+        (r.reaction ? ' · gold ' + (r.reaction.m15 >= 0 ? '+' : '') + r.reaction.m15.toFixed(2) + ' after 15m, ' + (r.reaction.m60 >= 0 ? '+' : '') + r.reaction.m60.toFixed(2) + ' after 60m' : '') + '</div>';
+    } else if (e.released) {
+      h += '<div class="note">Released. Waiting for the official print to reach FRED before scoring.</div>';
+    }
+    if (e.drivers && e.drivers.length) {
+      h += '<div class="note">Drivers: ' + e.drivers.map(function (d) {
+        return esc(d.name) + ' <span class="' + (d.effect >= 0 ? 'up' : 'down') + '">' + (d.effect >= 0 ? '+' : '') + d.effect.toFixed(xd + 1) + '</span>';
+      }).join(' · ') + '</div>';
+    }
+    if (e.quality) {
+      h += '<div class="note">Backtest (' + e.quality.n + ' releases, walk-forward): model error ' + num(e.quality.rmse, xd + 1) +
+        ' vs naive ' + num(e.quality.naiveRmse, xd + 1) + ' → ' +
+        (e.quality.skill > 0.03 ? '<span class="up">' + Math.round(e.quality.skill * 100) + '% better than naive</span>' :
+          e.quality.skill < -0.03 ? '<span class="down">worse than naive, treat this call as weak</span>' : 'no better than naive, treat this call as weak') + '</div>';
+    }
+    if (e.dropped && e.dropped.length) h += '<div class="note">Inputs not yet published and left out: ' + esc(e.dropped.join(', ')) + '</div>';
+    return h + '</div>';
+  }
+
+  function render(s) {
+    if (s.empty) { app.innerHTML = '<div class="banner">No data yet. The engine is running its first pass, give it about 30 seconds and this page will update.</div>'; return; }
+    stamp.textContent = 'Updated ' + when(s.generatedAt, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' SAST · all times SAST';
+    var h = '', hl = s.health;
+    if (!hl.fredKey) h += '<div class="banner"><b>Setup needed:</b> FRED_KEY is not set in Netlify environment variables. No models can run until it is added.</div>';
+    if (hl.calendar !== 'live') h += '<div class="banner">Calendar feed is ' + (hl.calendar === 'cached' ? 'temporarily unreachable. Showing the last good copy from ' + when(hl.calendarAt, { weekday: 'short', hour: '2-digit', minute: '2-digit' }) + '.' : 'DOWN and no saved copy exists yet.') + '</div>';
+    if (hl.failedSeries.length) h += '<div class="banner">FRED series that failed to load this run: ' + esc(hl.failedSeries.join(', ')) + '. Affected models drop that input or show no call.</div>';
+    if (!hl.twelveKey) h += '<div class="banner">TWELVE_DATA_KEY is not set, so gold reactions are not being recorded. Predictions still work.</div>';
+
+    var st = s.stats, o = st.overall;
+    h += '<h2>Live track record</h2><div class="tiles">' +
+      '<div class="tile"><b>' + pct(o.hits, o.n) + '</b><small>Hit rate · ' + o.hits + ' of ' + o.n + ' scored calls</small></div>';
+    ['High', 'Medium', 'Low'].forEach(function (c) {
+      var t = st.byConfidence[c] || { n: 0, hits: 0 };
+      h += '<div class="tile"><b>' + pct(t.hits, t.n) + '</b><small>' + c + ' confidence · ' + t.hits + ' of ' + t.n + '</small></div>';
+    });
+    h += '<div class="tile"><b>' + pct(st.reaction.textbook, st.reaction.n) + '</b><small>Gold followed the textbook direction after 60m · ' + st.reaction.textbook + ' of ' + st.reaction.n + '</small></div></div>';
+    if (o.n < 30) h += '<div class="note">Only ' + o.n + ' scored calls so far. Treat any hit rate under 30 calls as noise, not proof.</div>';
+
+    h += '<h2>This week · USD high impact</h2>';
+    if (!s.events.length) h += '<div class="note">No USD high-impact events in this week\'s calendar.</div>';
+    var cl = {};
+    s.clusters.forEach(function (c) { cl[c.time] = c; });
+    var lastDay = '', lastTime = '';
+    s.events.forEach(function (e) {
+      var d = when(e.ms, { weekday: 'long', day: 'numeric', month: 'long' });
+      if (d !== lastDay) { h += '<div class="day">' + d + '</div>'; lastDay = d; }
+      if (cl[e.time] && e.time !== lastTime) {
+        var c = cl[e.time];
+        h += '<div class="note">' + c.count + ' releases at the same time. Net lean across all of them: ' + lean(c.usdLean, 'USD') + ' &nbsp; ' + lean(-c.usdLean, 'Gold') + '</div>';
+      }
+      lastTime = e.time;
+      h += card(e);
+    });
+
+    h += '<h2>Call history</h2>';
+    if (!s.history.length) h += '<div class="note">No released calls yet. The first ones appear here after this week\'s releases.</div>';
+    else {
+      h += '<div class="scroll"><table><tr><th>Date</th><th>Event</th><th>Period</th><th>Consensus</th><th>Nowcast</th><th>P(beat)</th><th>Call</th><th>Actual</th><th>Outcome</th><th>Result</th><th>Gold 60m</th></tr>';
+      s.history.forEach(function (r) {
+        var x = r.result || {};
+        h += '<tr><td>' + when(r.ms, { day: 'numeric', month: 'short', year: '2-digit' }) + '</td><td>' + esc(r.label) + '</td><td>' + esc(r.period) + '</td><td>' +
+          num(r.consensus, r.decimals, r.unit) + '</td><td>' + num(r.nowcast, r.decimals > 0 ? r.decimals + 1 : 0, r.unit) + '</td><td>' + Math.round(r.pBeat * 100) + '%</td><td>' + esc(r.call) + '</td><td>' +
+          (r.result ? num(x.actual, r.decimals, r.unit) : 'pending') + '</td><td>' + esc(x.outcome || '') + '</td><td>' +
+          (x.hit === true ? '<span class="up">✔</span>' : x.hit === false ? '<span class="down">✘</span>' : '–') + '</td><td>' +
+          (x.reaction ? (x.reaction.m60 >= 0 ? '+' : '') + x.reaction.m60.toFixed(2) : '–') + '</td></tr>';
+      });
+      h += '</table></div>';
+    }
+    app.innerHTML = h;
+  }
+
+  function askCode() {
+    app.innerHTML = '<div class="banner">This dashboard is private. Enter the access code: <input id="code" type="password"> <button id="go">Open</button></div>';
+    document.getElementById('go').onclick = function () {
+      code = document.getElementById('code').value;
+      try { localStorage.setItem('ne_code', code); } catch (e) {}
+      load(true);
+    };
+  }
+
+  function trigger() { return api('/.netlify/functions/engine-background', { method: 'POST' }).catch(function () {}); }
+
+  function load(first) {
+    return api('/api/state').then(function (r) {
+      if (r.status === 401) { askCode(); return null; }
+      return r.json();
+    }).then(function (s) {
+      if (!s) return;
+      render(s);
+      if (first && (s.empty || Date.now() - s.generatedAt > 10 * 60e3)) { trigger(); setTimeout(load, 30000); }
+    }).catch(function () { stamp.textContent = 'Could not reach the server. Try Refresh.'; });
+  }
+
+  btn.onclick = function () {
+    btn.disabled = true; btn.textContent = 'Refreshing…';
+    trigger();
+    setTimeout(function () { load().then(function () { btn.disabled = false; btn.textContent = 'Refresh data'; }); }, 25000);
+  };
+  load(true);
+  setInterval(load, 5 * 60e3);
+})();
+</script>
+</body>
+</html>

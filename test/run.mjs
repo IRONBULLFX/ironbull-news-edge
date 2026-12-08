@@ -1,0 +1,112 @@
+// Offline test: simulated FRED + calendar + gold data, full pipeline before and after a release.
+import assert from 'node:assert';
+import { run } from '../lib/pipeline.mjs';
+
+let seed = 7;
+const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
+const ym = (i) => `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}-01`;
+
+const START = 2009 * 12, LAST = 2026 * 12 + 9; // target series end Oct 2026; Nov is the release
+const gas = [], cpi = [], core = [], oil = [], pay = [], adp = [];
+let g = 3, c = 215, k = 220, o = 70, p = 130000, a = 110000000;
+const truth = {};
+for (let i = START; i <= LAST + 1; i++) {
+  const gp = gauss() * 4, cr = 0.22 + gauss() * 0.04, jobs = 150 + gauss() * 90;
+  g *= 1 + gp / 100; o *= 1 + (gp * 1.3 + gauss()) / 100;
+  k *= 1 + cr / 100;
+  const cp = 0.2 + 0.035 * gp + 0.3 * (cr - 0.22) + gauss() * 0.05;
+  c *= 1 + cp / 100; p += jobs; a += (jobs * 0.8 + gauss() * 40) * 1000;
+  gas.push({ date: ym(i), value: String(g) }); oil.push({ date: ym(i), value: String(o) });
+  core.push({ date: ym(i), value: String(k) }); cpi.push({ date: ym(i), value: String(c) });
+  pay.push({ date: ym(i), value: String(p) }); adp.push({ date: ym(i), value: String(a) });
+  if (i === LAST + 1) Object.assign(truth, { cp, jobs, gp });
+}
+// weekly claims, Saturdays
+const icsa = [];
+let w = 215000;
+for (let t = Date.UTC(2009, 0, 3); t <= Date.UTC(2026, 10, 28); t += 604800000) {
+  w = 215000 + 0.8 * (w - 215000) + gauss() * 9000;
+  icsa.push({ date: new Date(t).toISOString().slice(0, 10), value: String(Math.round(w)) });
+}
+
+let released = false;
+const cut = (arr) => (released ? arr : arr.slice(0, -1)); // hide Nov print until "released"
+const SERIES = {
+  GASREGW: () => gas, DCOILWTICO: () => oil, CPILFESL: () => cut(core), CPIAUCSL: () => cut(cpi),
+  PAYEMS: () => cut(pay), ADPMNUSNERSA: () => adp, ICSA: () => icsa, CCSA: () => icsa,
+};
+
+const feed = [
+  { title: 'JOLTS Job Openings', country: 'USD', date: '2026-12-08T10:00:00-05:00', impact: 'High', forecast: '7.20M', previous: '7.10M' },
+  { title: 'CPI m/m', country: 'USD', date: '2026-12-10T08:30:00-05:00', impact: 'High', forecast: '0.2%', previous: '0.3%' },
+  { title: 'Core CPI m/m', country: 'USD', date: '2026-12-10T08:30:00-05:00', impact: 'High', forecast: '0.3%', previous: '0.2%' },
+  { title: 'FOMC Statement', country: 'USD', date: '2026-12-09T14:00:00-05:00', impact: 'High', forecast: '', previous: '' },
+  { title: 'ISM Services PMI', country: 'USD', date: '2026-12-09T10:00:00-05:00', impact: 'High', forecast: '52.1', previous: '52.4' },
+  { title: 'Non-Farm Employment Change', country: 'USD', date: '2026-12-11T08:30:00-05:00', impact: 'High', forecast: '150K', previous: '119K' },
+  { title: 'German CPI', country: 'EUR', date: '2026-12-10T02:00:00-05:00', impact: 'High', forecast: '0.1%', previous: '0.2%' },
+  { title: 'Crude Oil Inventories', country: 'USD', date: '2026-12-09T10:30:00-05:00', impact: 'Medium', forecast: '', previous: '' },
+];
+
+const json = (body, ok = true) => ({ ok, status: ok ? 200 : 400, json: async () => body });
+const fetchImpl = async (url) => {
+  if (url.includes('faireconomy')) return json(feed);
+  if (url.includes('stlouisfed')) {
+    const id = new URL(url).searchParams.get('series_id');
+    return SERIES[id] ? json({ observations: SERIES[id]() }) : json({ error_message: 'bad series' }, false);
+  }
+  if (url.includes('twelvedata')) {
+    const start = Date.parse(new URL(url).searchParams.get('start_date').replace(' ', 'T') + 'Z');
+    const values = [];
+    for (let j = 0; j < 15; j++) {
+      const d = new Date(start + j * 300000).toISOString().slice(0, 19).replace('T', ' ');
+      values.push({ datetime: d, open: String(4200 - j), high: '0', low: '0', close: String(4200 - j - 1) });
+    }
+    return json({ values });
+  }
+  throw new Error('unexpected url ' + url);
+};
+
+const mem = new Map();
+const store = { get: async (k2) => (mem.has(k2) ? JSON.parse(mem.get(k2)) : null), set: async (k2, v) => { mem.set(k2, JSON.stringify(v)); } };
+const env = { FRED_KEY: 'x', TWELVE_DATA_KEY: 'y' };
+
+// --- Run 1: Tuesday before the releases
+const s1 = await run({ fetchImpl, store, env, now: new Date('2026-12-08T12:00:00Z') });
+const by = (s, t) => s.events.find((e) => e.title === t);
+assert.equal(s1.events.length, 6, 'only USD high-impact events');
+const e1 = by(s1, 'CPI m/m');
+assert.equal(e1.status, 'model'); assert.equal(e1.period, 'Nov 2026');
+assert.ok(e1.quality.skill > 0.2, 'CPI model should beat naive on data with a real gasoline signal');
+assert.ok(Math.abs(e1.nowcast - truth.cp) < 0.2, 'nowcast close to simulated truth');
+assert.ok(e1.pBeat >= 0.2 && e1.pBeat <= 0.8);
+assert.equal(by(s1, 'FOMC Statement').status, 'non-numeric');
+assert.equal(by(s1, 'ISM Services PMI').status, 'no-model');
+assert.equal(by(s1, 'JOLTS Job Openings').status, 'no-data', 'missing FRED series handled honestly');
+const n1 = by(s1, 'Non-Farm Employment Change');
+assert.equal(n1.status, 'model'); assert.equal(n1.unit, 'K');
+assert.ok(s1.health.failedSeries.includes('JTSJOL'));
+assert.equal(s1.clusters.length, 1, 'CPI + Core CPI form one co-timed cluster');
+assert.equal(s1.history.length, 0);
+console.log('RUN 1 ok');
+for (const e of s1.events) console.log(' ', e.title.padEnd(28), e.status.padEnd(12), e.call || '', e.pBeat ? `${Math.round(e.pBeat * 100)}%` : '', e.nowcast !== undefined ? `nowcast ${e.nowcast.toFixed(2)}` : '', e.quality ? `skill ${(e.quality.skill * 100).toFixed(0)}%` : '');
+
+// --- Throttle
+assert.ok((await run({ fetchImpl, store, env, now: new Date('2026-12-08T12:01:00Z') })).skipped);
+
+// --- Run 2: after CPI is released and FRED has the print
+released = true;
+const s2 = await run({ fetchImpl, store, env, now: new Date('2026-12-10T16:00:00Z') });
+const e2 = by(s2, 'CPI m/m');
+assert.ok(e2.result, 'CPI scored');
+assert.equal(e2.nowcast, e1.nowcast, 'call frozen at pre-release value');
+const actual = Math.round(truth.cp * 10) / 10;
+assert.ok(Math.abs(e2.result.actual - actual) < 0.11);
+assert.equal(e2.result.outcome, e2.result.actual > 0.2 ? 'BEAT' : e2.result.actual < 0.2 ? 'MISS' : 'INLINE');
+assert.ok(e2.result.reaction && Math.abs(e2.result.reaction.m60 + 13) < 1.01, 'gold reaction recorded');
+assert.ok(!by(s2, 'Non-Farm Employment Change').result, 'NFP not scored before its release');
+assert.ok(s2.history.length >= 2);
+console.log('RUN 2 ok');
+console.log('  CPI truth', truth.cp.toFixed(3), '| result', JSON.stringify(e2.result));
+console.log('  stats', JSON.stringify(s2.stats));
+console.log('ALL TESTS PASSED');
