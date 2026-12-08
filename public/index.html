@@ -86,6 +86,18 @@
   function card(e) {
     var h = '<div class="card"><div class="top"><div><span class="name">' + esc(e.label || e.title) + '</span> <span class="sub">' +
       when(e.ms, { hour: '2-digit', minute: '2-digit' }) + ' SAST' + (e.period ? ' · reports ' + esc(e.period) : '') + '</span></div>';
+    if (e.status === 'fed') {
+      if (!e.call) return h + '<span class="pill info">NO CALL</span></div><div class="note">' + esc(e.reason || '') + '</div></div>';
+      var fc = e.call === 'HOLD' ? 'NOEDGE' : e.call === 'HIKE' ? 'BEAT' : 'MISS';
+      h += '<span class="pill ' + fc + '">CALL: ' + e.call + ' · ' + Math.round(e.prob * 100) + '%</span></div>';
+      h += '<div class="grid">' + kv('Hold', Math.round(e.pHold * 100) + '%') + kv('Cut', Math.round(e.pCut * 100) + '%') + kv('Hike', Math.round(e.pHike * 100) + '%') +
+        kv('Bill market prices', (e.expectedBp >= 0 ? '+' : '') + e.expectedBp.toFixed(0) + 'bp') +
+        kv('Consensus', e.consensusCall ? e.consensusCall + ' (' + esc(e.previousRaw) + ' → ' + esc(e.consensusRaw) + ')' : '–') + '</div>';
+      if (e.agree === false) h += '<div class="note"><span class="down">Rates pricing disagrees with the calendar consensus.</span> One of them is wrong, so surprise risk is high. Check the consensus figure against another source.</div>';
+      if (e.agree === true) h += '<div class="note">Rates pricing agrees with consensus. A decision in line is already priced, so the move comes from the statement, projections and press conference.</div>';
+      if (e.result) h += '<div class="note"><b>Result:</b> ' + e.result.outcome + ', upper bound ' + num(e.result.actual, 2, '%') + (e.result.hit ? ' · <span class="up">call correct</span>' : ' · <span class="down">call wrong</span>') + '</div>';
+      return h + '<div class="note">Proxy from the 1-month Treasury bill versus the effective funds rate. It is noisier than CME FedWatch, which has no free data feed. Confidence: ' + esc(e.confidence) + '.</div></div>';
+    }
     if (e.status !== 'model') {
       var tag = e.status === 'non-numeric' ? 'EVENT RISK' : e.status === 'missed' ? 'NOT LOGGED' : 'NO MODEL';
       return h + '<span class="pill info">' + tag + '</span></div><div class="note">' + esc(e.reason) +
@@ -129,6 +141,34 @@
     return h + '</div>';
   }
 
+  function bp(v) { return v == null ? '–' : '<span class="' + (v > 0.5 ? 'up' : v < -0.5 ? 'down' : 'flat') + '">' + (v >= 0 ? '+' : '') + v.toFixed(0) + 'bp</span>'; }
+  function fedPanel(f) {
+    var h = '<h2>Fed and rates</h2>';
+    if (!f || !f.ok) return h + '<div class="note">' + esc(f && f.reason || 'Not available yet.') + '</div>';
+    var cuts = function (v) { return v == null ? '–' : (v >= 0 ? '+' : '') + v.toFixed(0) + 'bp (' + Math.abs(v / 25).toFixed(1) + ' x 25bp ' + (v < 0 ? 'cuts' : 'hikes') + ')'; };
+    h += '<div class="tiles">' +
+      '<div class="tile"><b>' + f.lower.toFixed(2) + '–' + f.upper.toFixed(2) + '%</b><small>Fed target range · effective rate ' + f.effr.toFixed(2) + '%' + (f.lastChange ? ' · last move ' + (f.lastChange.bp > 0 ? '+' : '') + f.lastChange.bp + 'bp on ' + when(f.lastChange.t, { day: 'numeric', month: 'short', year: 'numeric' }) : '') + '</small></div>' +
+      '<div class="tile"><b>' + (f.priced.m3Bp == null ? '–' : (f.priced.m3Bp >= 0 ? '+' : '') + f.priced.m3Bp.toFixed(0) + 'bp') + '</b><small>Priced over the next 3 months (3-month bill vs funds rate) · ' + cuts(f.priced.m3Bp) + '</small></div>' +
+      '<div class="tile"><b>' + (f.priced.y2Bp >= 0 ? '+' : '') + f.priced.y2Bp.toFixed(0) + 'bp</b><small>2-year yield vs funds rate · negative means the market expects lower rates over 2 years</small></div>' +
+      '<div class="tile"><b class="' + (f.lean.usd > 0 ? 'up' : f.lean.usd < 0 ? 'down' : 'flat') + '">' + esc(f.lean.label) + '</b><small>' + esc(f.lean.note) + ' · ' + lean(f.lean.usd, 'USD') + ' ' + lean(-f.lean.usd, 'Gold') + '</small></div></div>';
+    h += '<div class="scroll" style="margin-top:12px"><table><tr><th>Yield</th><th>Level</th><th>1 day</th><th>5 days</th><th>20 days</th></tr>';
+    f.yields.forEach(function (y) { h += '<tr><td>' + esc(y.name) + '</td><td>' + y.last.toFixed(2) + '%</td><td>' + bp(y.d1) + '</td><td>' + bp(y.d5) + '</td><td>' + bp(y.d20) + '</td></tr>'; });
+    if (f.curve) h += '<tr><td>2s10s curve</td><td>' + f.curve.last.toFixed(0) + 'bp</td><td>–</td><td>–</td><td>' + bp(f.curve.d20) + '</td></tr>';
+    return h + '</table></div><div class="note">Yields as of ' + when(f.asOf, { weekday: 'short', day: 'numeric', month: 'short' }) + ' close (FRED publishes with a one-day lag).</div>';
+  }
+  function cotPanel(c) {
+    var h = '<h2>Positioning · CFTC</h2>';
+    if (!c || !c.rows.some(function (r) { return r.ok; })) return h + '<div class="note">CFTC positioning data could not be loaded this run.</div>';
+    h += '<div class="scroll"><table><tr><th>Market</th><th>Group</th><th>Net contracts</th><th>Week change</th><th>3-year percentile</th><th>As of</th><th>Reading</th></tr>';
+    c.rows.forEach(function (r) {
+      if (!r.ok) { h += '<tr><td>' + esc(r.name) + '</td><td colspan="6" class="flat">not available</td></tr>'; return; }
+      var f0 = function (v) { return (v > 0 ? '+' : '') + Math.round(v).toLocaleString('en-US'); };
+      h += '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.group) + '</td><td>' + f0(r.net) + '</td><td class="' + (r.change >= 0 ? 'up' : 'down') + '">' + f0(r.change) + '</td><td>' + r.pctile + '%' +
+        (r.pctile >= 90 ? ' · crowded long' : r.pctile <= 10 ? ' · crowded short' : '') + '</td><td>' + esc(r.date) + '</td><td class="sub">' + esc(r.meaning) + '</td></tr>';
+    });
+    return h + '</table></div><div class="note">Tuesday positions, published Friday. Percentile compares this week with the last ' + (c.rows.filter(function (r) { return r.ok; })[0].weeks) + ' weeks.</div>';
+  }
+
   function render(s) {
     if (s.empty) { app.innerHTML = '<div class="banner">No data yet. The engine is running its first pass, give it about 30 seconds and this page will update.</div>'; return; }
     stamp.textContent = 'Updated ' + when(s.generatedAt, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' SAST · all times SAST';
@@ -148,6 +188,7 @@
     h += '<div class="tile"><b>' + pct(st.reaction.textbook, st.reaction.n) + '</b><small>Gold followed the textbook direction after 60m · ' + st.reaction.textbook + ' of ' + st.reaction.n + '</small></div></div>';
     if (o.n < 30) h += '<div class="note">Only ' + o.n + ' scored calls so far. Treat any hit rate under 30 calls as noise, not proof.</div>';
 
+    h += fedPanel(s.fed) + cotPanel(s.cot);
     h += '<h2>This week · USD high impact</h2>';
     if (!s.events.length) h += '<div class="note">No USD high-impact events in this week\'s calendar.</div>';
     var cl = {};
@@ -171,7 +212,7 @@
       s.history.forEach(function (r) {
         var x = r.result || {};
         h += '<tr><td>' + when(r.ms, { day: 'numeric', month: 'short', year: '2-digit' }) + '</td><td>' + esc(r.label) + '</td><td>' + esc(r.period) + '</td><td>' +
-          num(r.consensus, r.decimals, r.unit) + '</td><td>' + num(r.nowcast, r.decimals > 0 ? r.decimals + 1 : 0, r.unit) + '</td><td>' + Math.round(r.pBeat * 100) + '%</td><td>' + esc(r.call) + '</td><td>' +
+          num(r.consensus, r.decimals, r.unit) + '</td><td>' + num(r.nowcast, r.decimals > 0 ? r.decimals + 1 : 0, r.unit) + '</td><td>' + (r.pBeat == null ? '–' : Math.round(r.pBeat * 100) + '%') + '</td><td>' + esc(r.call) + '</td><td>' +
           (r.result ? num(x.actual, r.decimals, r.unit) : 'pending') + '</td><td>' + esc(x.outcome || '') + '</td><td>' +
           (x.hit === true ? '<span class="up">✔</span>' : x.hit === false ? '<span class="down">✘</span>' : '–') + '</td><td>' +
           (x.reaction ? (x.reaction.m60 >= 0 ? '+' : '') + x.reaction.m60.toFixed(2) : '–') + '</td></tr>';

@@ -30,17 +30,31 @@ for (let t = Date.UTC(2009, 0, 3); t <= Date.UTC(2026, 10, 28); t += 604800000) 
   icsa.push({ date: new Date(t).toISOString().slice(0, 10), value: String(Math.round(w)) });
 }
 
+// daily Fed + yield series: target 3.75-4.00, hold since Oct 2025; 1M bill prices a full 25bp cut
+const mk = (fn) => { const a = []; for (let t = Date.UTC(2021, 0, 4); t <= Date.UTC(2026, 11, 7); t += 86400000) a.push({ date: new Date(t).toISOString().slice(0, 10), value: String(fn(t)) }); return a; };
+const tgt = (t) => (t < Date.UTC(2025, 9, 30) ? 4.25 : 4.0);
+const pricing = (t) => (t > Date.UTC(2026, 10, 25) ? -0.2 : 0); // cut priced in the last two weeks
+const fedUp = mk(tgt);
+const FEDS = {
+  DFEDTARU: () => (released ? [...fedUp, { date: '2026-12-10', value: '3.75' }] : fedUp),
+  DFEDTARL: () => mk((t) => tgt(t) - 0.25), DFF: () => mk((t) => tgt(t) - 0.17),
+  DGS1MO: () => mk((t) => tgt(t) - 0.2 + pricing(t)), DGS3MO: () => mk((t) => tgt(t) - 0.22 + pricing(t) * 1.5),
+  DGS2: () => mk((t) => tgt(t) - 0.5 + pricing(t)), DGS10: () => mk((t) => tgt(t) + 0.3),
+};
 let released = false;
 const cut = (arr) => (released ? arr : arr.slice(0, -1)); // hide Nov print until "released"
 const SERIES = {
   GASREGW: () => gas, DCOILWTICO: () => oil, CPILFESL: () => cut(core), CPIAUCSL: () => cut(cpi),
+  ...FEDS,
   PAYEMS: () => cut(pay), ADPMNUSNERSA: () => adp, ICSA: () => icsa, CCSA: () => icsa,
 };
 
 const feed = [
   { title: 'JOLTS Job Openings', country: 'USD', date: '2026-12-08T10:00:00-05:00', impact: 'High', forecast: '7.20M', previous: '7.10M' },
   { title: 'CPI m/m', country: 'USD', date: '2026-12-10T08:30:00-05:00', impact: 'High', forecast: '0.2%', previous: '0.3%' },
+  { title: 'Core CPI y/y', country: 'USD', date: '2026-12-10T08:30:00-05:00', impact: 'High', forecast: '2.6%', previous: '2.6%' },
   { title: 'Core CPI m/m', country: 'USD', date: '2026-12-10T08:30:00-05:00', impact: 'High', forecast: '0.3%', previous: '0.2%' },
+  { title: 'Federal Funds Rate', country: 'USD', date: '2026-12-09T14:00:00-05:00', impact: 'High', forecast: '3.75%', previous: '4.00%' },
   { title: 'FOMC Statement', country: 'USD', date: '2026-12-09T14:00:00-05:00', impact: 'High', forecast: '', previous: '' },
   { title: 'ISM Services PMI', country: 'USD', date: '2026-12-09T10:00:00-05:00', impact: 'High', forecast: '52.1', previous: '52.4' },
   { title: 'Non-Farm Employment Change', country: 'USD', date: '2026-12-11T08:30:00-05:00', impact: 'High', forecast: '150K', previous: '119K' },
@@ -54,6 +68,12 @@ const fetchImpl = async (url) => {
   if (url.includes('stlouisfed')) {
     const id = new URL(url).searchParams.get('series_id');
     return SERIES[id] ? json({ observations: SERIES[id]() }) : json({ error_message: 'bad series' }, false);
+  }
+  if (url.includes('cftc.gov')) {
+    if (url.includes('045601')) return json([], false);
+    const rows = [];
+    for (let j = 0; j < 160; j++) rows.push({ report_date_as_yyyy_mm_dd: `2026-12-01T00:00:00.000`, m_money_positions_long_all: String(200000 - j * 500), m_money_positions_short_all: '40000', lev_money_positions_long: String(30000 + j * 10), lev_money_positions_short: '20000' });
+    return json(rows);
   }
   if (url.includes('twelvedata')) {
     const start = Date.parse(new URL(url).searchParams.get('start_date').replace(' ', 'T') + 'Z');
@@ -74,7 +94,7 @@ const env = { FRED_KEY: 'x', TWELVE_DATA_KEY: 'y' };
 // --- Run 1: Tuesday before the releases
 const s1 = await run({ fetchImpl, store, env, now: new Date('2026-12-08T12:00:00Z') });
 const by = (s, t) => s.events.find((e) => e.title === t);
-assert.equal(s1.events.length, 6, 'only USD high-impact events');
+assert.equal(s1.events.length, 8, 'only USD high-impact events');
 const e1 = by(s1, 'CPI m/m');
 assert.equal(e1.status, 'model'); assert.equal(e1.period, 'Nov 2026');
 assert.ok(e1.quality.skill > 0.2, 'CPI model should beat naive on data with a real gasoline signal');
@@ -86,8 +106,15 @@ assert.equal(by(s1, 'JOLTS Job Openings').status, 'no-data', 'missing FRED serie
 const n1 = by(s1, 'Non-Farm Employment Change');
 assert.equal(n1.status, 'model'); assert.equal(n1.unit, 'K');
 assert.ok(s1.health.failedSeries.includes('JTSJOL'));
-assert.equal(s1.clusters.length, 1, 'CPI + Core CPI form one co-timed cluster');
+assert.equal(s1.clusters.length, 1, 'CPI releases form one co-timed cluster');
 assert.equal(s1.history.length, 0);
+const f1 = by(s1, 'Federal Funds Rate');
+assert.equal(f1.status, 'fed'); assert.equal(f1.call, 'CUT'); assert.equal(f1.consensusCall, 'CUT'); assert.equal(f1.agree, true);
+assert.ok(Math.abs(f1.expectedBp + 20 / 0.95) < 6, 'bill market prices roughly one cut: ' + f1.expectedBp);
+assert.ok(s1.fed.ok && s1.fed.upper === 4 && s1.fed.yields.length === 3 && s1.fed.lastChange.bp === -25);
+assert.equal(s1.cot.rows.filter((r) => r.ok).length, 3); assert.equal(s1.cot.rows[0].pctile, 100);
+console.log('  FED', f1.call, Math.round(f1.prob * 100) + '%', 'expected', f1.expectedBp.toFixed(1) + 'bp', '| lean', s1.fed.lean.label, '| 3m priced', s1.fed.priced.m3Bp.toFixed(0));
+const yy = by(s1, 'Core CPI y/y'); assert.equal(yy.status, 'model'); assert.ok(yy.nowcast > 1.5 && yy.nowcast < 4, 'derived y/y plausible: ' + yy.nowcast);
 console.log('RUN 1 ok');
 for (const e of s1.events) console.log(' ', e.title.padEnd(28), e.status.padEnd(12), e.call || '', e.pBeat ? `${Math.round(e.pBeat * 100)}%` : '', e.nowcast !== undefined ? `nowcast ${e.nowcast.toFixed(2)}` : '', e.quality ? `skill ${(e.quality.skill * 100).toFixed(0)}%` : '');
 
@@ -106,6 +133,8 @@ assert.equal(e2.result.outcome, e2.result.actual > 0.2 ? 'BEAT' : e2.result.actu
 assert.ok(e2.result.reaction && Math.abs(e2.result.reaction.m60 + 13) < 1.01, 'gold reaction recorded');
 assert.ok(!by(s2, 'Non-Farm Employment Change').result, 'NFP not scored before its release');
 assert.ok(s2.history.length >= 2);
+const f2 = by(s2, 'Federal Funds Rate');
+assert.ok(f2.result && f2.result.outcome === 'CUT' && f2.result.hit === true, 'Fed decision scored');
 console.log('RUN 2 ok');
 console.log('  CPI truth', truth.cp.toFixed(3), '| result', JSON.stringify(e2.result));
 console.log('  stats', JSON.stringify(s2.stats));
