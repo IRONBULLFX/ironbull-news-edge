@@ -6,7 +6,7 @@ release, and scores it against the first official print.
 ## Netlify environment variables
 - `FRED_KEY` (required): FRED API key
 - `TWELVE_DATA_KEY` (optional): records gold's reaction after each release
-- `APIFY_TOKEN` (optional): fast scoring from ForexFactory actuals, and the 12-month backtest
+- `FIRECRAWL_API_KEY` (optional): fast scoring from ForexFactory actuals, and the 12-month backtest
 - `ACCESS_CODE` (optional): makes the dashboard private
 
 ## How it runs

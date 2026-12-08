@@ -41,7 +41,8 @@
   table { width:100%; border-collapse:collapse; font-size:13px; }
   th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); white-space:nowrap; }
   th { color:var(--mute); font-weight:500; font-size:11px; letter-spacing:.08em; text-transform:uppercase; }
-  .scroll { overflow-x:auto; background:var(--panel); border:1px solid var(--line); border-radius:10px; }
+  .scroll { scrollbar-color:#3a444f #14181d; overflow-x:auto; background:var(--panel); border:1px solid var(--line); border-radius:10px; }
+  .scroll::-webkit-scrollbar { height:8px; } .scroll::-webkit-scrollbar-track { background:#14181d; } .scroll::-webkit-scrollbar-thumb { background:#3a444f; border-radius:4px; }
   input { background:#0b0d10; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:8px 10px; font:inherit; }
   footer { margin-top:40px; color:var(--mute); font-size:12px; border-top:1px solid var(--line); padding-top:16px; }
 </style>
@@ -143,10 +144,10 @@
 
   function backtestPanel(s) {
     var b = s.backtest, h = '<h2>Backtest · past releases with real consensus</h2>';
-    if (!s.health.apifyKey) return h + '<div class="note">Add APIFY_TOKEN in Netlify to enable the backtest.</div>';
+    if (!s.health.scraperKey) return h + '<div class="note">Add FIRECRAWL_API_KEY in Netlify to enable the backtest.</div>';
     if (!b || !b.ok) {
       return h + (b && b.reason ? '<div class="banner">' + esc(b.reason) + '</div>' : '') +
-        '<div class="note">Replays the models over the last 12 months of USD high-impact releases, using ForexFactory\'s real forecast and actual numbers. Uses roughly 400 to 500 Apify results (about $4 to $5 of credit at the listed $10 per 1,000). Runs once; takes 1 to 3 minutes.</div>' +
+        '<div class="note">Replays the models over the last 12 months of USD high-impact releases, using ForexFactory\'s real forecast and actual numbers. Uses about 30 Firecrawl credits (6 calls). Runs once; takes under a minute.</div>' +
         '<p><button id="bt">Run 12-month backtest</button></p>';
     }
     var o = b.overall, r = b.rawDirection;
@@ -181,9 +182,9 @@
       if (!r.ok) { h += '<tr><td>' + esc(r.name) + '</td><td colspan="6" class="flat">not available</td></tr>'; return; }
       var f0 = function (v) { return (v > 0 ? '+' : '') + Math.round(v).toLocaleString('en-US'); };
       h += '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.group) + '</td><td>' + f0(r.net) + '</td><td class="' + (r.change >= 0 ? 'up' : 'down') + '">' + f0(r.change) + '</td><td>' + r.pctile + '%' +
-        (r.pctile >= 90 ? ' · crowded long' : r.pctile <= 10 ? ' · crowded short' : '') + '</td><td>' + esc(r.date) + '</td><td class="sub">' + esc(r.meaning) + '</td></tr>';
+        (r.pctile >= 90 ? ' · near 3-year high' : r.pctile <= 10 ? ' · near 3-year low' : '') + '</td><td>' + esc(r.date) + '</td><td class="sub">' + esc(r.meaning) + '</td></tr>';
     });
-    return h + '</table></div><div class="note">Tuesday positions, published Friday. Percentile compares this week with the last ' + (c.rows.filter(function (r) { return r.ok; })[0].weeks) + ' weeks.</div>';
+    return h + '</table></div><div class="note">Tuesday positions, published Friday. A percentile near 100% only means positions are high versus their own history. Compared with the last ' + (c.rows.filter(function (r) { return r.ok; })[0].weeks) + ' weeks.</div>';
   }
 
   function render(s) {
@@ -193,6 +194,7 @@
     if (!hl.fredKey) h += '<div class="banner"><b>Setup needed:</b> FRED_KEY is not set in Netlify environment variables. No models can run until it is added.</div>';
     if (hl.calendar !== 'live') h += '<div class="banner">Calendar feed is ' + (hl.calendar === 'cached' ? 'temporarily unreachable. Showing the last good copy from ' + when(hl.calendarAt, { weekday: 'short', hour: '2-digit', minute: '2-digit' }) + '.' : 'DOWN and no saved copy exists yet.') + '</div>';
     if (hl.failedSeries.length) h += '<div class="banner">FRED series that failed to load this run: ' + esc(hl.failedSeries.join(', ')) + '. Affected models drop that input or show no call.</div>';
+    if (hl.scraper) h += '<div class="banner">Firecrawl scoring failed: ' + esc(hl.scraper) + '. Calls are still scored from FRED.</div>';
     if (!hl.twelveKey) h += '<div class="banner">TWELVE_DATA_KEY is not set, so gold reactions are not being recorded. Predictions still work.</div>';
 
     var st = s.stats, o = st.overall;

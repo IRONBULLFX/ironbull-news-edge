@@ -1,7 +1,7 @@
 import { runBacktest } from '../../lib/backtest.mjs';
 import { blobStore, allowed } from '../../lib/store.mjs';
 
-// Runs only when the Backtest button is pressed. Uses paid Apify results.
+// Runs only when the Backtest button is pressed. Uses about 30 Firecrawl credits.
 export default async (req) => {
   if (!allowed(req)) return;
   try {

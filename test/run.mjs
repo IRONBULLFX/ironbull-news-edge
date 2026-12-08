@@ -63,25 +63,27 @@ const feed = [
   { title: 'Crude Oil Inventories', country: 'USD', date: '2026-12-09T10:30:00-05:00', impact: 'Medium', forecast: '', previous: '' },
 ];
 
-const json = (body, ok = true) => ({ ok, status: ok ? 200 : 400, json: async () => body });
+const json = (body, ok = true) => ({ ok, status: ok ? 200 : 400, json: async () => body, text: async () => JSON.stringify(body) });
 const fetchImpl = async (url, opts) => {
   if (url.includes('faireconomy')) return json(feed);
   if (url.includes('stlouisfed')) {
     const id = new URL(url).searchParams.get('series_id');
     return SERIES[id] ? json({ observations: SERIES[id]() }) : json({ error_message: 'bad series' }, false);
   }
-  if (url.includes('apify.com')) {
-    const inp = JSON.parse(opts.body);
-    assert.deepEqual(inp.currencies, ['USD']); assert.deepEqual(inp.impacts, ['high']);
-    const out = [];
-    if (inp.startDate < '2026-06-01') { // backtest range: one CPI release per month, consensus = truth + noise
-      for (let m = 0; m < 11; m++) {
-        const i = LAST - 10 + m - START, a = 100 * (cpi[i].value / cpi[i - 1].value - 1);
-        out.push({ title: 'CPI m/m', timestamp: Date.UTC(2026, m, 12, 13, 30) / 1000, actual: a.toFixed(1) + '%', forecast: (a + gauss() * 0.1).toFixed(1) + '%' });
-      }
-      out.push({ title: 'FOMC Statement', timestamp: Date.UTC(2026, 5, 17, 18) / 1000, actual: null, forecast: null });
-    } else out.push({ title: 'CPI m/m', timestamp: '2026-12-10T13:30:00Z', actual: '0.3%', forecast: '0.2%' }, { title: 'Core CPI m/m', date: '2026-12-10', actual: '', forecast: '0.3%' });
-    return json(out);
+  if (url.includes('firecrawl.dev')) {
+    const o = JSON.parse(opts.body).alexandria.options;
+    assert.equal(JSON.parse(opts.body).alexandria.provider, 'forexfactory-com');
+    assert.deepEqual(o.currencies, ['USD']); assert.deepEqual(o.impacts, ['high']);
+    assert.ok((Date.parse(o.end) - Date.parse(o.start)) / 86400000 <= 61, 'chunk within 62 days');
+    const all = [];
+    for (let m = 0; m < 11; m++) {
+      const i = LAST - 10 + m - START, a = 100 * (cpi[i].value / cpi[i - 1].value - 1);
+      all.push({ name: 'CPI m/m', currency: 'USD', impact: 'high', datetime_utc: new Date(Date.UTC(2026, m, 12, 13, 30)).toISOString(), actual: a.toFixed(1) + '%', forecast: (a + gauss() * 0.1).toFixed(1) + '%' });
+    }
+    all.push({ name: 'FOMC Statement', currency: 'USD', impact: 'high', datetime_utc: '2026-06-17T18:00:00Z', actual: null, forecast: null });
+    all.push({ name: 'CPI m/m', currency: 'USD', impact: 'high', datetime_utc: '2026-12-10T13:30:00Z', actual: '0.3%', forecast: '0.2%' }, { name: 'Core CPI m/m', currency: 'USD', impact: 'high', datetime_utc: '2026-12-10T13:30:00Z', actual: '', forecast: '0.3%' });
+    const ev = all.filter((x) => x.datetime_utc.slice(0, 10) >= o.start && x.datetime_utc.slice(0, 10) <= o.end);
+    return json({ success: true, creditsCost: 5, data: { events: ev } });
   }
   if (url.includes('cftc.gov')) {
     if (url.includes('045601')) return json([], false);
@@ -103,7 +105,7 @@ const fetchImpl = async (url, opts) => {
 
 const mem = new Map();
 const store = { get: async (k2) => (mem.has(k2) ? JSON.parse(mem.get(k2)) : null), set: async (k2, v) => { mem.set(k2, JSON.stringify(v)); } };
-const env = { FRED_KEY: 'x', TWELVE_DATA_KEY: 'y', APIFY_TOKEN: 'z' };
+const env = { FRED_KEY: 'x', TWELVE_DATA_KEY: 'y', FIRECRAWL_API_KEY: 'z' };
 
 // --- Run 1: Tuesday before the releases
 const s1 = await run({ fetchImpl, store, env, now: new Date('2026-12-08T12:00:00Z') });
@@ -149,8 +151,8 @@ assert.ok(!by(s2, 'Non-Farm Employment Change').result, 'NFP not scored before i
 assert.ok(s2.history.length >= 2);
 const f2 = by(s2, 'Federal Funds Rate');
 assert.ok(f2.result && f2.result.outcome === 'CUT' && f2.result.hit === true, 'Fed decision scored');
-assert.equal(e2.result.source, 'ForexFactory', 'CPI scored from the Apify actual');
-assert.equal(by(s2, 'Core CPI m/m').result.source, 'FRED', 'blank Apify actual falls back to FRED');
+assert.equal(e2.result.source, 'ForexFactory', 'CPI scored from the Firecrawl actual');
+assert.equal(by(s2, 'Core CPI m/m').result.source, 'FRED', 'blank Firecrawl actual falls back to FRED');
 console.log('RUN 2 ok');
 released = false;
 const bt = await runBacktest({ fetchImpl, store, env, now: new Date('2026-12-10T16:00:00Z') });
